@@ -9,6 +9,9 @@ use SilverStripe\Core\Config\Config;
 use SilverStripe\Core\Injector\Injector;
 use SilverStripe\Dev\BuildTask;
 use SilverStripe\ORM\DataObject;
+use SilverStripe\PolyExecution\PolyOutput;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Input\InputInterface;
 
 /**
  * READ-ONLY verification task. Makes NO changes to the database.
@@ -32,33 +35,34 @@ use SilverStripe\ORM\DataObject;
  */
 class ElementalAreaVerify extends BuildTask
 {
-    private static $segment = 'elemental-area-verify';
+    protected static string $commandName = 'elemental-area-verify';
 
-    protected $title = 'Elemental Area Verify (read-only)';
+    protected string $title = 'Elemental Area Verify (read-only)';
 
-    protected $description = 'Reports pages/owners without an elemental area, and elemental areas without an owner. Makes no changes.';
+    protected static string $description = 'Reports pages/owners without an elemental area, and elemental areas without an owner. Makes no changes.';
 
-    public function run($request)
+    protected function execute(InputInterface $input, PolyOutput $output): int
     {
         // 1. Discover every (ownerClass, relationField) that points to an ElementalArea.
         $relations = $this->findOwnerRelations();
         if (empty($relations)) {
-            echo "No classes with ElementalAreasExtension were found. Nothing to check.\n";
-            return;
+            $output->writeln('No classes with ElementalAreasExtension were found. Nothing to check.');
+            return Command::SUCCESS;
         }
 
-        echo "Owner relations being checked (stage: current reading stage):\n";
+        $output->writeln('Owner relations being checked (stage: current reading stage):');
         foreach ($relations as [$class, $field]) {
-            echo "  - {$class}.{$field}\n";
+            $output->writeln("  - {$class}.{$field}");
         }
-        echo "\n";
+        $output->writeln('');
 
         // 2. Build the set of ElementalArea IDs that actually exist.
         $existingAreaIDs = [];
         foreach (ElementalArea::get()->column('ID') as $id) {
             $existingAreaIDs[(int) $id] = true;
         }
-        echo 'Total ElementalArea records: ' . count($existingAreaIDs) . "\n\n";
+        $output->writeln('Total ElementalArea records: ' . count($existingAreaIDs));
+        $output->writeln('');
 
         // 3. Walk every owner. Collect problems and the set of referenced area IDs.
         $referencedAreaIDs = [];
@@ -85,35 +89,41 @@ class ElementalAreaVerify extends BuildTask
         $orphanAreaIDs = array_diff(array_keys($existingAreaIDs), array_keys($referencedAreaIDs));
 
         // ---- Report --------------------------------------------------------
-        echo "=== Owners with NO elemental area (ID = 0) ===\n";
-        $this->report($missingArea);
+        $output->writeln('=== Owners with NO elemental area (ID = 0) ===');
+        $this->report($missingArea, $output);
 
-        echo "\n=== Owners pointing to a MISSING elemental area (dangling reference) ===\n";
-        $this->report($danglingArea);
+        $output->writeln('');
+        $output->writeln('=== Owners pointing to a MISSING elemental area (dangling reference) ===');
+        $this->report($danglingArea, $output);
 
-        echo "\n=== Elemental areas with NO owner (orphans) ===\n";
+        $output->writeln('');
+        $output->writeln('=== Elemental areas with NO owner (orphans) ===');
         if (empty($orphanAreaIDs)) {
-            echo "  None. Every elemental area is referenced by an owner.\n";
+            $output->writeln('  None. Every elemental area is referenced by an owner.');
         } else {
             foreach ($orphanAreaIDs as $areaID) {
                 $area = ElementalArea::get()->byID($areaID);
                 $owner = $area ? ($area->OwnerClassName ?: '(blank)') : '?';
                 $top = $area ? ($area->TopPageID ?: '(blank)') : '?';
                 $elementCount = $area ? $area->Elements()->count() : 0;
-                echo "  - ElementalArea #{$areaID} (OwnerClassName: {$owner}, TopPageID: {$top}, elements: {$elementCount})\n";
+                $output->writeln("  - ElementalArea #{$areaID} (OwnerClassName: {$owner}, TopPageID: {$top}, elements: {$elementCount})");
             }
         }
 
         // ---- Summary -------------------------------------------------------
-        echo "\n=== Summary ===\n";
-        echo 'Owners with no area:       ' . count($missingArea) . "\n";
-        echo 'Owners with dangling area: ' . count($danglingArea) . "\n";
-        echo 'Orphan areas:              ' . count($orphanAreaIDs) . "\n";
+        $output->writeln('');
+        $output->writeln('=== Summary ===');
+        $output->writeln('Owners with no area:       ' . count($missingArea));
+        $output->writeln('Owners with dangling area: ' . count($danglingArea));
+        $output->writeln('Orphan areas:              ' . count($orphanAreaIDs));
 
         $clean = empty($missingArea) && empty($danglingArea) && empty($orphanAreaIDs);
-        echo "\n" . ($clean
-            ? "RESULT: All consistent. The previous task appears to have done its job.\n"
-            : "RESULT: Inconsistencies found (see above).\n");
+        $output->writeln('');
+        $output->writeln($clean
+            ? 'RESULT: All consistent. The previous task appears to have done its job.'
+            : 'RESULT: Inconsistencies found (see above).');
+
+        return Command::SUCCESS;
     }
 
     /**
@@ -178,14 +188,14 @@ class ElementalAreaVerify extends BuildTask
         return false;
     }
 
-    protected function report(array $items): void
+    protected function report(array $items, PolyOutput $output): void
     {
         if (empty($items)) {
-            echo "  None.\n";
+            $output->writeln('  None.');
             return;
         }
         foreach ($items as $line) {
-            echo "  - {$line}\n";
+            $output->writeln("  - {$line}");
         }
     }
 }

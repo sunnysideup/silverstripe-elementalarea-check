@@ -7,10 +7,14 @@ use DNADesign\Elemental\Models\ElementalArea;
 use SilverStripe\Core\ClassInfo;
 use SilverStripe\Core\Injector\Injector;
 use SilverStripe\Dev\BuildTask;
+use SilverStripe\PolyExecution\PolyOutput;
 use SilverStripe\ORM\DataObject;
 use SilverStripe\ORM\DataObjectInterface;
 use SilverStripe\ORM\DB;
 use SilverStripe\Versioned\Versioned;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Input\InputOption;
 
 /**
  * Checks and (optionally) repairs the denormalised OwnerClassName / TopPageID
@@ -20,10 +24,10 @@ use SilverStripe\Versioned\Versioned;
  * SAFETY MODEL (this is the important part):
  *
  *   - DRY RUN IS THE DEFAULT. Nothing is written unless you explicitly opt out
- *     with ?dryrunonly=0 (or config dry_run_only: false).
+ *     with --dryrunonly=0 (or config dry_run_only: false).
  *
  *   - DELETION IS OFF BY DEFAULT and separate. Even with writing enabled, orphan
- *     areas are only reported unless you ALSO pass ?allowdelete=1
+ *     areas are only reported unless you ALSO pass --allowdelete=1
  *     (or config allow_delete: true).
  *
  *   - Owners are detected via ElementalAreasExtension (the base extension), so
@@ -44,15 +48,15 @@ use SilverStripe\Versioned\Versioned;
  *
  * Usage:
  *   Dry run (default):   vendor/bin/sake dev/tasks/elemental-area-check
- *   Apply fixes:         vendor/bin/sake dev/tasks/elemental-area-check dryrunonly=0
+ *   Apply fixes:         vendor/bin/sake dev/tasks/elemental-area-check --dryrunonly=0
  *   Apply + delete orphans:
- *                        vendor/bin/sake dev/tasks/elemental-area-check dryrunonly=0 allowdelete=1
+ *                        vendor/bin/sake dev/tasks/elemental-area-check --dryrunonly=0 --allowdelete=1
  */
 class ElementalAreaCheck extends BuildTask
 {
-    private static $segment = 'elemental-area-check';
+    protected static string $commandName = 'elemental-area-check';
 
-    protected $title = 'Elemental Area Check';
+    protected string $title = 'Elemental Area Check';
 
     private static bool $include_versions = false;
 
@@ -63,18 +67,27 @@ class ElementalAreaCheck extends BuildTask
 
     private static bool $quick_test_only = false;
 
-    protected $description = 'Checks and (optionally) repairs elemental areas. Dry run by default; deletion opt-in.';
+    protected static string $description = 'Checks and (optionally) repairs elemental areas. Dry run by default; deletion opt-in.';
 
     /** Stage tables that hold denormalised owner columns. Fixed whitelist - never user input. */
     private const STAGE_SUFFIXES = ['', '_Live'];
 
     protected static array $validClasses = [];
 
-    public function run($request)
+    public function getOptions(): array
     {
-        $dryRunOnly = $this->boolFlag($request, 'dryrunonly', (bool) $this->config()->get('dry_run_only'));
-        $allowDelete = $this->boolFlag($request, 'allowdelete', (bool) $this->config()->get('allow_delete'));
-        $quickTestOnly = $this->boolFlag($request, 'quicktestonly', (bool) $this->config()->get('quick_test_only'));
+        return [
+            new InputOption('dryrunonly', 'd', InputOption::VALUE_OPTIONAL, 'Dry run only (no writes). Use --dryrunonly=0 to write.'),
+            new InputOption('allowdelete', 'a', InputOption::VALUE_OPTIONAL, 'Allow deletion of orphaned areas (requires --dryrunonly=0)'),
+            new InputOption('quicktestonly', 't', InputOption::VALUE_OPTIONAL, 'Skip the full check; run read-only consistency checks only'),
+        ];
+    }
+
+    protected function execute(InputInterface $input, PolyOutput $output): int
+    {
+        $dryRunOnly = $this->boolFlag($input, 'dryrunonly', (bool) $this->config()->get('dry_run_only'));
+        $allowDelete = $this->boolFlag($input, 'allowdelete', (bool) $this->config()->get('allow_delete'));
+        $quickTestOnly = $this->boolFlag($input, 'quicktestonly', (bool) $this->config()->get('quick_test_only'));
 
         // Deletion only makes sense when we are actually writing.
         $allowDelete = $allowDelete && ! $dryRunOnly;
@@ -85,30 +98,32 @@ class ElementalAreaCheck extends BuildTask
             $suffixes[] = '_Versions';
         }
 
-        echo "=== Elemental Area Check ===\n";
-        echo 'Mode:          ' . ($dryRunOnly ? 'DRY RUN (no writes)' : 'LIVE (writes enabled)') . "\n";
-        echo 'Delete orphans:' . ($allowDelete ? " YES\n" : " no (report only)\n");
-        echo 'Quick test:    ' . ($quickTestOnly ? "yes\n" : "no\n");
-        echo 'Stages:        ' . implode(', ', array_map(fn ($s) => $s === '' ? 'Draft' : ltrim($s, '_'), $suffixes)) . "\n\n";
+        $output->writeln('=== Elemental Area Check ===');
+        $output->writeln('Mode:          ' . ($dryRunOnly ? 'DRY RUN (no writes)' : 'LIVE (writes enabled)'));
+        $output->writeln('Delete orphans:' . ($allowDelete ? ' YES' : ' no (report only)'));
+        $output->writeln('Quick test:    ' . ($quickTestOnly ? 'yes' : 'no'));
+        $output->writeln('Stages:        ' . implode(', ', array_map(fn ($s) => $s === '' ? 'Draft' : ltrim($s, '_'), $suffixes)));
+        $output->writeln('');
 
         $orphanIds = [];
 
         if (! $quickTestOnly) {
-            echo "Running full check...\n";
+            $output->writeln('Running full check...');
             foreach ($suffixes as $suffix) {
-                $this->processStage($suffix, $dryRunOnly, $orphanIds);
+                $this->processStage($suffix, $dryRunOnly, $orphanIds, $output);
             }
 
             if ($orphanIds) {
-                $this->handleOrphans(array_keys($orphanIds), $allowDelete);
+                $this->handleOrphans(array_keys($orphanIds), $allowDelete, $output);
             }
         }
 
-        echo "\n--- Read-only consistency checks ---\n";
-        $this->checkPagesWithoutElementalArea();
-        $this->checkElementalAreasWithoutPages();
+        $output->writeln('');
+        $output->writeln('--- Read-only consistency checks ---');
+        $this->checkPagesWithoutElementalArea($output);
+        $this->checkElementalAreasWithoutPages($output);
 
-        echo "\nDone.\n";
+        return Command::SUCCESS;
     }
 
     /**
@@ -117,10 +132,11 @@ class ElementalAreaCheck extends BuildTask
      *
      * @param array<int,bool> $orphanIds passed by reference; keyed by area ID
      */
-    protected function processStage(string $suffix, bool $dryRunOnly, array &$orphanIds): void
+    protected function processStage(string $suffix, bool $dryRunOnly, array &$orphanIds, PolyOutput $output): void
     {
         $table = 'ElementalArea' . $suffix;
-        echo "\n[{$table}]\n";
+        $output->writeln('');
+        $output->writeln("[{$table}]");
 
         $rows = DB::query('SELECT "ID", "OwnerClassName", "TopPageID" FROM "' . $table . '"');
 
@@ -135,14 +151,14 @@ class ElementalAreaCheck extends BuildTask
                 $ownerClassName = (string) $row['OwnerClassName'];
                 $topPageID = (int) $row['TopPageID'];
 
-                $page = $this->resolveOwnerPage($id);
+                $page = $this->resolveOwnerPage($id, $output);
 
                 if (! $page) {
-                    echo "  ElementalArea #{$id}: no owner resolvable (OwnerClassName '{$ownerClassName}', TopPageID {$topPageID})\n";
+                    $output->writeln("  ElementalArea #{$id}: no owner resolvable (OwnerClassName '{$ownerClassName}', TopPageID {$topPageID})");
                     if ($suffix !== '_Versions') {
                         $orphanIds[$id] = true; // handled later, once, safely
                     } else {
-                        echo "    (skipping - _Versions rows are never deleted)\n";
+                        $output->writeln('    (skipping - _Versions rows are never deleted)');
                     }
                     continue;
                 }
@@ -151,8 +167,8 @@ class ElementalAreaCheck extends BuildTask
                 $desiredTop = (int) $page->ID;
 
                 if ($ownerClassName !== $desiredClass || $topPageID !== $desiredTop) {
-                    echo "  ElementalArea #{$id}: fixing owner -> {$desiredClass} #{$desiredTop}"
-                        . " (was '{$ownerClassName}' #{$topPageID})\n";
+                    $output->writeln("  ElementalArea #{$id}: fixing owner -> {$desiredClass} #{$desiredTop}"
+                        . " (was '{$ownerClassName}' #{$topPageID})");
                     if (! $dryRunOnly) {
                         DB::prepared_query(
                             'UPDATE "' . $table . '" SET "OwnerClassName" = ?, "TopPageID" = ? WHERE "ID" = ?',
@@ -169,7 +185,7 @@ class ElementalAreaCheck extends BuildTask
             if ($useTransaction) {
                 DB::get_conn()->transactionRollback();
             }
-            echo "  ERROR while processing {$table}: " . $e->getMessage() . " (changes to this table rolled back)\n";
+            $output->writeln("  ERROR while processing {$table}: " . $e->getMessage() . " (changes to this table rolled back)");
         }
     }
 
@@ -177,7 +193,7 @@ class ElementalAreaCheck extends BuildTask
      * Resolve the owning record for an ElementalArea, preferring Elemental's own
      * ownership resolution and only falling back to a class scan.
      */
-    protected function resolveOwnerPage(int $id): ?DataObjectInterface
+    protected function resolveOwnerPage(int $id, PolyOutput $output): ?DataObjectInterface
     {
         $area = ElementalArea::get()->byID($id);
         if ($area) {
@@ -198,14 +214,14 @@ class ElementalAreaCheck extends BuildTask
             }
         }
 
-        return $this->findParentByScan($id);
+        return $this->findParentByScan($id, $output);
     }
 
     /**
      * Fallback: scan owner classes for one that references this area.
      * Returns null (and reports) when ambiguous, so we never guess.
      */
-    protected function findParentByScan(int $id): ?DataObjectInterface
+    protected function findParentByScan(int $id, PolyOutput $output): ?DataObjectInterface
     {
         $items = [];
         foreach ($this->findValidClasses() as $class) {
@@ -215,7 +231,7 @@ class ElementalAreaCheck extends BuildTask
         }
 
         if (count($items) > 1) {
-            echo "    (multiple owners reference ElementalArea #{$id}; leaving untouched)\n";
+            $output->writeln("    (multiple owners reference ElementalArea #{$id}; leaving untouched)");
             return null;
         }
         if (count($items) === 1) {
@@ -229,16 +245,17 @@ class ElementalAreaCheck extends BuildTask
      *
      * @param array<int,int> $ids
      */
-    protected function handleOrphans(array $ids, bool $allowDelete): void
+    protected function handleOrphans(array $ids, bool $allowDelete, PolyOutput $output): void
     {
-        echo "\n--- Orphaned elemental areas (" . count($ids) . ") ---\n";
+        $output->writeln('');
+        $output->writeln('--- Orphaned elemental areas (' . count($ids) . ') ---');
 
         if (! $allowDelete) {
             foreach ($ids as $id) {
                 $area = $this->loadAreaAnyStage($id);
                 $elementCount = $area ? $area->Elements()->count() : '?';
-                echo "  ElementalArea #{$id} (elements: {$elementCount}) - reported only. "
-                    . "Pass allowdelete=1 with dryrunonly=0 to remove.\n";
+                $output->writeln("  ElementalArea #{$id} (elements: {$elementCount}) - reported only. "
+                    . 'Pass --allowdelete=1 with --dryrunonly=0 to remove.');
             }
             return;
         }
@@ -250,7 +267,7 @@ class ElementalAreaCheck extends BuildTask
 
         try {
             foreach ($ids as $id) {
-                $this->safelyDeleteArea($id);
+                $this->safelyDeleteArea($id, $output);
             }
             if ($useTransaction) {
                 DB::get_conn()->transactionEnd();
@@ -259,7 +276,7 @@ class ElementalAreaCheck extends BuildTask
             if ($useTransaction) {
                 DB::get_conn()->transactionRollback();
             }
-            echo "  ERROR during deletion: " . $e->getMessage() . " (all deletions rolled back)\n";
+            $output->writeln('  ERROR during deletion: ' . $e->getMessage() . ' (all deletions rolled back)');
         }
     }
 
@@ -267,11 +284,11 @@ class ElementalAreaCheck extends BuildTask
      * Delete an orphan area and its owned elements through the ORM, across stages.
      * Never touches subclass/stage tables with raw SQL, so nothing is left dangling.
      */
-    protected function safelyDeleteArea(int $id): void
+    protected function safelyDeleteArea(int $id, PolyOutput $output): void
     {
         $area = $this->loadAreaAnyStage($id);
         if (! $area) {
-            echo "  ElementalArea #{$id}: cannot load as an ORM object on any stage; skipping (manual review needed)\n";
+            $output->writeln("  ElementalArea #{$id}: cannot load as an ORM object on any stage; skipping (manual review needed)");
             return;
         }
 
@@ -280,7 +297,7 @@ class ElementalAreaCheck extends BuildTask
         }
         $this->deleteAllStages($area);
 
-        echo "  ElementalArea #{$id}: deleted (with owned elements, draft + live)\n";
+        $output->writeln("  ElementalArea #{$id}: deleted (with owned elements, draft + live)");
     }
 
     protected function loadAreaAnyStage(int $id): ?ElementalArea
@@ -304,22 +321,22 @@ class ElementalAreaCheck extends BuildTask
         }
     }
 
-    protected function checkElementalAreasWithoutPages(): void
+    protected function checkElementalAreasWithoutPages(PolyOutput $output): void
     {
         $count = 0;
         foreach (ElementalArea::get() as $area) {
-            if (! $this->resolveOwnerPage((int) $area->ID)) {
+            if (! $this->resolveOwnerPage((int) $area->ID, $output)) {
                 $count++;
-                echo "  ERROR: ElementalArea #{$area->ID} (OwnerClassName '{$area->OwnerClassName}', "
-                    . "TopPageID {$area->TopPageID}) has no resolvable owner.\n";
+                $output->writeln("  ERROR: ElementalArea #{$area->ID} (OwnerClassName '{$area->OwnerClassName}', "
+                    . "TopPageID {$area->TopPageID}) has no resolvable owner.");
             }
         }
         if ($count === 0) {
-            echo "  OK: every ElementalArea has a resolvable owner.\n";
+            $output->writeln('  OK: every ElementalArea has a resolvable owner.');
         }
     }
 
-    protected function checkPagesWithoutElementalArea(): void
+    protected function checkPagesWithoutElementalArea(PolyOutput $output): void
     {
         $existingAreaIDs = [];
         foreach (ElementalArea::get()->column('ID') as $areaID) {
@@ -334,13 +351,13 @@ class ElementalAreaCheck extends BuildTask
                 $areaID = (int) $areaID;
                 if ($areaID !== 0 && ! isset($existingAreaIDs[$areaID])) {
                     $count++;
-                    echo "  ERROR: {$class} #{$ownerID} has ElementalAreaID {$areaID} "
-                        . "which does not exist in the ElementalArea table.\n";
+                    $output->writeln("  ERROR: {$class} #{$ownerID} has ElementalAreaID {$areaID} "
+                        . 'which does not exist in the ElementalArea table.');
                 }
             }
         }
         if ($count === 0) {
-            echo "  OK: every owner points to an existing ElementalArea.\n";
+            $output->writeln('  OK: every owner points to an existing ElementalArea.');
         }
     }
 
@@ -375,16 +392,13 @@ class ElementalAreaCheck extends BuildTask
         return self::$validClasses;
     }
 
-    protected function boolFlag($request, string $name, bool $default): bool
+    protected function boolFlag(InputInterface $input, string $name, bool $default): bool
     {
-        if (! $request) {
-            return $default;
-        }
-        $value = $request->getVar($name);
+        $value = $input->getOption($name);
         if ($value === null) {
-            return $default;
+            return $input->hasParameterOption('--' . $name) ? true : $default;
         }
-        // Bare ?flag (empty string) counts as true; only explicit falsey values disable.
+        // Bare --flag (empty string) counts as true; only explicit falsey values disable.
         return ! in_array(strtolower(trim((string) $value)), ['0', 'false', 'no', 'off'], true);
     }
 
