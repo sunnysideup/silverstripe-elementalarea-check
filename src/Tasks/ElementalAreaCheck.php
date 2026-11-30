@@ -380,7 +380,7 @@ class ElementalAreaCheck extends BuildTask
                 continue;
             }
             try {
-                if ((new ReflectionClass($class))->isAbstract()) {
+                if (new ReflectionClass($class)->isAbstract()) {
                     continue;
                 }
                 $obj = Injector::inst()->get($class);

@@ -140,7 +140,7 @@ class ElementalAreaVerify extends BuildTask
             if (! class_exists($class)) {
                 continue;
             }
-            if ((new ReflectionClass($class))->isAbstract()) {
+            if (new ReflectionClass($class)->isAbstract()) {
                 continue;
             }
             $obj = Injector::inst()->get($class);
