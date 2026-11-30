@@ -2,6 +2,7 @@
 
 namespace Sunnysideup\ElementalareaCheck\Tasks;
 
+use ReflectionClass;
 use DNADesign\Elemental\Extensions\ElementalAreasExtension;
 use DNADesign\Elemental\Models\ElementalArea;
 use SilverStripe\Core\ClassInfo;
@@ -45,7 +46,7 @@ class ElementalAreaVerify extends BuildTask
     {
         // 1. Discover every (ownerClass, relationField) that points to an ElementalArea.
         $relations = $this->findOwnerRelations();
-        if (empty($relations)) {
+        if ($relations === []) {
             $output->writeln('No classes with ElementalAreasExtension were found. Nothing to check.');
             return Command::SUCCESS;
         }
@@ -98,7 +99,7 @@ class ElementalAreaVerify extends BuildTask
 
         $output->writeln('');
         $output->writeln('=== Elemental areas with NO owner (orphans) ===');
-        if (empty($orphanAreaIDs)) {
+        if ($orphanAreaIDs === []) {
             $output->writeln('  None. Every elemental area is referenced by an owner.');
         } else {
             foreach ($orphanAreaIDs as $areaID) {
@@ -117,7 +118,7 @@ class ElementalAreaVerify extends BuildTask
         $output->writeln('Owners with dangling area: ' . count($danglingArea));
         $output->writeln('Orphan areas:              ' . count($orphanAreaIDs));
 
-        $clean = empty($missingArea) && empty($danglingArea) && empty($orphanAreaIDs);
+        $clean = $missingArea === [] && $danglingArea === [] && $orphanAreaIDs === [];
         $output->writeln('');
         $output->writeln($clean
             ? 'RESULT: All consistent. The previous task appears to have done its job.'
@@ -139,7 +140,7 @@ class ElementalAreaVerify extends BuildTask
             if (! class_exists($class)) {
                 continue;
             }
-            if ((new \ReflectionClass($class))->isAbstract()) {
+            if ((new ReflectionClass($class))->isAbstract()) {
                 continue;
             }
             $obj = Injector::inst()->get($class);
@@ -190,7 +191,7 @@ class ElementalAreaVerify extends BuildTask
 
     protected function report(array $items, PolyOutput $output): void
     {
-        if (empty($items)) {
+        if ($items === []) {
             $output->writeln('  None.');
             return;
         }

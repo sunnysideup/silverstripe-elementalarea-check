@@ -2,6 +2,8 @@
 
 namespace Sunnysideup\ElementalareaCheck\Tasks;
 
+use Throwable;
+use ReflectionClass;
 use DNADesign\Elemental\Extensions\ElementalAreasExtension;
 use DNADesign\Elemental\Models\ElementalArea;
 use SilverStripe\Core\ClassInfo;
@@ -70,7 +72,7 @@ class ElementalAreaCheck extends BuildTask
     protected static string $description = 'Checks and (optionally) repairs elemental areas. Dry run by default; deletion opt-in.';
 
     /** Stage tables that hold denormalised owner columns. Fixed whitelist - never user input. */
-    private const STAGE_SUFFIXES = ['', '_Live'];
+    private const array STAGE_SUFFIXES = ['', '_Live'];
 
     protected static array $validClasses = [];
 
@@ -113,7 +115,7 @@ class ElementalAreaCheck extends BuildTask
                 $this->processStage($suffix, $dryRunOnly, $orphanIds, $output);
             }
 
-            if ($orphanIds) {
+            if ($orphanIds !== []) {
                 $this->handleOrphans(array_keys($orphanIds), $allowDelete, $output);
             }
         }
@@ -153,7 +155,7 @@ class ElementalAreaCheck extends BuildTask
 
                 $page = $this->resolveOwnerPage($id, $output);
 
-                if (! $page) {
+                if (!$page instanceof DataObjectInterface) {
                     $output->writeln("  ElementalArea #{$id}: no owner resolvable (OwnerClassName '{$ownerClassName}', TopPageID {$topPageID})");
                     if ($suffix !== '_Versions') {
                         $orphanIds[$id] = true; // handled later, once, safely
@@ -181,11 +183,11 @@ class ElementalAreaCheck extends BuildTask
             if ($useTransaction) {
                 DB::get_conn()->transactionEnd();
             }
-        } catch (\Throwable $e) {
+        } catch (Throwable $throwable) {
             if ($useTransaction) {
                 DB::get_conn()->transactionRollback();
             }
-            $output->writeln("  ERROR while processing {$table}: " . $e->getMessage() . " (changes to this table rolled back)");
+            $output->writeln("  ERROR while processing {$table}: " . $throwable->getMessage() . " (changes to this table rolled back)");
         }
     }
 
@@ -253,7 +255,7 @@ class ElementalAreaCheck extends BuildTask
         if (! $allowDelete) {
             foreach ($ids as $id) {
                 $area = $this->loadAreaAnyStage($id);
-                $elementCount = $area ? $area->Elements()->count() : '?';
+                $elementCount = $area instanceof ElementalArea ? $area->Elements()->count() : '?';
                 $output->writeln("  ElementalArea #{$id} (elements: {$elementCount}) - reported only. "
                     . 'Pass --allowdelete=1 with --dryrunonly=0 to remove.');
             }
@@ -272,11 +274,11 @@ class ElementalAreaCheck extends BuildTask
             if ($useTransaction) {
                 DB::get_conn()->transactionEnd();
             }
-        } catch (\Throwable $e) {
+        } catch (Throwable $throwable) {
             if ($useTransaction) {
                 DB::get_conn()->transactionRollback();
             }
-            $output->writeln('  ERROR during deletion: ' . $e->getMessage() . ' (all deletions rolled back)');
+            $output->writeln('  ERROR during deletion: ' . $throwable->getMessage() . ' (all deletions rolled back)');
         }
     }
 
@@ -287,7 +289,7 @@ class ElementalAreaCheck extends BuildTask
     protected function safelyDeleteArea(int $id, PolyOutput $output): void
     {
         $area = $this->loadAreaAnyStage($id);
-        if (! $area) {
+        if (!$area instanceof ElementalArea) {
             $output->writeln("  ElementalArea #{$id}: cannot load as an ORM object on any stage; skipping (manual review needed)");
             return;
         }
@@ -325,7 +327,7 @@ class ElementalAreaCheck extends BuildTask
     {
         $count = 0;
         foreach (ElementalArea::get() as $area) {
-            if (! $this->resolveOwnerPage((int) $area->ID, $output)) {
+            if (!$this->resolveOwnerPage((int) $area->ID, $output) instanceof DataObjectInterface) {
                 $count++;
                 $output->writeln("  ERROR: ElementalArea #{$area->ID} (OwnerClassName '{$area->OwnerClassName}', "
                     . "TopPageID {$area->TopPageID}) has no resolvable owner.");
@@ -378,11 +380,11 @@ class ElementalAreaCheck extends BuildTask
                 continue;
             }
             try {
-                if ((new \ReflectionClass($class))->isAbstract()) {
+                if ((new ReflectionClass($class))->isAbstract()) {
                     continue;
                 }
                 $obj = Injector::inst()->get($class);
-            } catch (\Throwable $e) {
+            } catch (Throwable) {
                 continue;
             }
             if ($obj->hasExtension(ElementalAreasExtension::class)) {
