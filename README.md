@@ -8,11 +8,24 @@
 [![License](https://poser.pugx.org/sunnysideup/elementalarea-check/license)](https://packagist.org/packages/sunnysideup/elementalarea-check)
 [![Monthly Downloads](https://poser.pugx.org/sunnysideup/elementalarea-check/d/monthly)](https://packagist.org/packages/sunnysideup/elementalarea-check)
 
-## Documentation
+## TL;DR
 
--   [Developer Docs](docs/en/INDEX.md)
--   [User Guide](docs/en/userguide.md)
--   [API Docs](http://docs.ssmods.com/sunnysideup/elementalarea-check/classes.xhtml)
+Just run:
+
+```shell
+vendor/bin/sake dev/tasks/elemental-area-check
+```
+
+There are two params you can add:
+
+- `quicktestonly`: just shows you the current situations
+- `dryrunonly`: run all, but dont make any real changes
+
+e.g.
+
+```shell
+vendor/bin/sake dev/tasks/elemental-area-check quicktestonly=true
+```
 
 ## Requirements
 
