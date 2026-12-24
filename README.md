@@ -27,6 +27,14 @@ e.g.
 vendor/bin/sake dev/tasks/elemental-area-check quicktestonly=true
 ```
 
+## Finding lost blocks
+
+```shell
+vendor/bin/sake tasks:elemental-lost-blocks
+```
+
+Read-only. It lists blocks with no elemental area, using each block's version history to show where it was, and blocks whose area is missing. `--all` also lists the latter when no page with blocks is left for them. `--restore` (command line only) puts blocks with no area back in their last one, if it still exists. It publishes them only when that does not publish other draft changes.
+
 ## Requirements
 
 See [composer.json](composer.json) for details.
